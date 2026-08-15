@@ -116,7 +116,10 @@
   .card{background:#fff;border-radius:14px;max-width:520px;width:100%;max-height:85vh;overflow:auto;padding:20px}
   .card h2{margin:0 0 4px;font-size:18px}
   .card .sub{color:var(--soft);font-size:13px;margin-bottom:14px}
-  #syncForm input{width:100%;padding:9px 10px;border:1px solid #d9d9de;border-radius:8px;font-size:15px;margin-bottom:8px;font-family:inherit}
+  #syncForm input,#ghBox input{width:100%;padding:9px 10px;border:1px solid #d9d9de;border-radius:8px;font-size:15px;margin-bottom:8px;font-family:inherit}
+  #ghBox{border-top:1px dashed #e4e7ef;margin-top:4px;padding-top:12px}
+  #ghState.ok{color:#2f7d43}
+  #ghState.err{color:#c0392b}
   .pgroup{margin-bottom:14px}
   .pgroup h4{margin:0 0 6px;font-size:13px;color:#555;text-transform:uppercase;letter-spacing:.04em}
   .pitem{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px solid #eee;border-radius:8px;margin-bottom:6px}
@@ -1162,14 +1165,29 @@
     <h2 id="syncTitle">登录以多设备同步</h2>
     <div class="sub" id="syncSub">用邮箱 + 密码登录，数据自动在手机/电脑间同步。</div>
     <div id="syncForm">
-      <input id="syncEmail" type="email" placeholder="邮箱" autocomplete="email">
+      <input id="syncEmail" type="email" placeholder="邮箱" autocomplete="email" hidden>
       <div id="syncStep2" hidden>
         <input id="syncCode" type="text" inputmode="numeric" placeholder="邮箱收到的 6 位验证码" autocomplete="one-time-code">
       </div>
-      <div class="cardfoot">
+      <div class="cardfoot" hidden>
         <button class="btn" id="syncResend" hidden>重新发送</button>
-        <button class="btn primary" id="syncSend">发送验证码</button>
+        <button class="btn primary" id="syncSend" hidden>发送验证码</button>
         <button class="btn primary" id="syncVerify" hidden>确认登录</button>
+      </div>
+    </div>
+    <div id="ghBox">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px">☁️ 多设备自动同步（GitHub）</div>
+      <div class="hint" style="margin-bottom:9px">在每台设备粘贴一次令牌，之后改动自动上传、打开自动下载。</div>
+      <input id="ghToken" type="password" placeholder="粘贴 GitHub 令牌（ghp_ 开头）" autocomplete="off">
+      <div class="cardfoot" style="justify-content:flex-start;flex-wrap:wrap">
+        <button class="btn primary" id="ghSave">连接</button>
+        <a class="btn" id="ghGet" href="https://github.com/settings/tokens/new?scopes=gist&description=%E8%AE%A1%E5%88%92%E5%8F%B0%E5%90%8C%E6%AD%A5" target="_blank" style="text-decoration:none">🔑 去创建令牌</a>
+      </div>
+      <div id="ghState" class="hint" style="margin-top:8px"></div>
+      <div class="cardfoot" id="ghOps" style="justify-content:flex-start" hidden>
+        <button class="btn" id="ghPull">⬇️ 拉取云端</button>
+        <button class="btn" id="ghPush">⬆️ 上传本机</button>
+        <button class="btn danger" id="ghOut">断开</button>
       </div>
     </div>
     <div id="syncAccount" hidden>
@@ -4027,7 +4045,7 @@ async function cloudPush(){ if(!sbc||!sbUser)return;
   else { localStorage.setItem('syncMeta',updated_at); updateSyncBtn('☁️ 已同步'); }
 }
 function schedulePush(){ if(!sbc||!sbUser||applyingRemote)return; clearTimeout(pushTimer); updateSyncBtn('☁️ 保存中…'); pushTimer=setTimeout(cloudPush,1500); }
-window.__onLocalSet=schedulePush;
+window.__onLocalSet=()=>{ schedulePush(); if(typeof ghSchedulePush==='function') ghSchedulePush(); };
 async function cloudPull(force){ if(!sbc||!sbUser)return;
   const {data,error}=await sbc.from('planner_data').select('payload,updated_at').eq('user_id',sbUser.id).maybeSingle();
   if(error){ toast('下载失败：'+error.message); return; }
@@ -4055,10 +4073,9 @@ function initSync(){
 function renderSyncModal(){
   const inned=!!sbUser;
   $('#syncForm').hidden=inned||!sbc; $('#syncAccount').hidden=!inned;
-  $('#syncTitle').textContent=inned?'已登录 · 云同步开启':(sbc?'登录以多设备同步':'数据备份与迁移');
-  $('#syncSub').textContent=inned?'数据会自动在手机/电脑间同步（最后修改优先）。'
-    :(sbc?'输入邮箱获取 6 位验证码登录，免密码。'
-        :'⚠️ 云同步服务当前不可达（国内网络对 supabase.co 有屏蔽）。请用下方备份文件在设备间搬运数据。');
+  $('#syncTitle').textContent='同步与备份';
+  $('#syncSub').textContent='多设备自动同步走 GitHub（国内可达）；也可用备份文件手动搬运。';
+  if(typeof renderGhBox==='function') renderGhBox();
   if(inned){ $('#syncWho').innerHTML='<b>账号：</b>'+escapeHtml(sbUser.email||''); }
   else{ // 重置到第一步
     $('#syncStep2').hidden=true; $('#syncSend').hidden=false; $('#syncVerify').hidden=true; $('#syncResend').hidden=true;
@@ -4093,6 +4110,85 @@ $('#syncCode').addEventListener('keydown',e=>{ if(e.key==='Enter') verifyCode();
 $('#syncDown').onclick=()=>{ if(confirm('用云端数据覆盖本机？')){ cloudPull(true); $('#syncModal').classList.remove('show'); } };
 $('#syncUp').onclick=()=>{ cloudPush(); toast('已上传本机数据'); $('#syncModal').classList.remove('show'); };
 $('#syncOut').onclick=async()=>{ await sbc.auth.signOut(); sbUser=null; updateSyncBtn(); renderSyncModal(); toast('已退出登录'); };
+
+/* ============== GitHub Gist 同步（国内可达，替代被墙的 Supabase） ============== */
+const GH_GIST_ID='d90b0f4f75cb70a79a4d59f8dfa605e8';
+const GH_FILE='planner-data.json';
+let ghPushTimer=null, ghBusy=false;
+function ghToken(){ return localStorage.getItem('gh_token')||''; }
+function ghHeaders(){ return {'Authorization':'Bearer '+ghToken(),'Accept':'application/vnd.github+json','Content-Type':'application/json'}; }
+function ghSetState(msg,cls){ const el=$('#ghState'); if(el){ el.textContent=msg; el.className='hint '+(cls||''); } }
+function updateSyncBtn2(){ const b=$('#syncBtn'); if(b) b.textContent = ghToken()?'☁️ 已同步':'☁️ 同步'; }
+async function ghPullData(force){
+  if(!ghToken()) return;
+  const r=await fetch('https://api.github.com/gists/'+GH_GIST_ID,{headers:ghHeaders()});
+  if(!r.ok) throw new Error(r.status===401?'令牌无效或已过期':(r.status===404?'找不到 gist（令牌可能不是同一账号）':'HTTP '+r.status));
+  const j=await r.json();
+  const f=(j.files||{})[GH_FILE];
+  if(!f) throw new Error('gist 里没有数据文件');
+  let txt=f.content;
+  if(f.truncated && f.raw_url) txt=await (await fetch(f.raw_url)).text();
+  let obj; try{ obj=JSON.parse(txt); }catch(e){ throw new Error('云端数据损坏'); }
+  const remoteAt=obj._at||'', localAt=localStorage.getItem('syncMeta')||'';
+  if(!obj.data || !Object.keys(obj.data).length){ if(!force) return {skipped:'云端为空'}; }
+  if(force || !localAt || remoteAt>localAt){
+    applyAll(obj.data||{}); localStorage.setItem('syncMeta',remoteAt||new Date().toISOString());
+    return {applied:true,at:remoteAt};
+  }
+  return {skipped:'本机较新'};
+}
+async function ghPushData(){
+  if(!ghToken()||ghBusy) return;
+  ghBusy=true;
+  const at=new Date().toISOString();
+  try{
+    const body={files:{}}; body.files[GH_FILE]={content:JSON.stringify({_app:'planner',_ver:1,_at:at,data:collectAll()})};
+    const r=await fetch('https://api.github.com/gists/'+GH_GIST_ID,{method:'PATCH',headers:ghHeaders(),body:JSON.stringify(body)});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    localStorage.setItem('syncMeta',at);
+    ghSetState('✅ 已同步 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),'ok');
+    updateSyncBtn2();
+  }catch(e){ ghSetState('⚠️ 上传失败：'+e.message,'err'); }
+  finally{ ghBusy=false; }
+}
+function ghSchedulePush(){ if(!ghToken()||applyingRemote) return; clearTimeout(ghPushTimer);
+  ghSetState('保存中…',''); ghPushTimer=setTimeout(ghPushData,1500); }
+function renderGhBox(){
+  const has=!!ghToken();
+  $('#ghToken').style.display=has?'none':'';
+  $('#ghSave').style.display=has?'none':'';
+  $('#ghGet').style.display=has?'none':'';
+  $('#ghOps').hidden=!has;
+  if(has && !$('#ghState').textContent) ghSetState('已连接，改动会自动上传','ok');
+  if(!has) ghSetState('','');
+}
+$('#ghSave').onclick=async()=>{
+  const t=$('#ghToken').value.trim();
+  if(!t){ toast('先粘贴令牌'); return; }
+  localStorage.setItem('gh_token',t);
+  ghSetState('连接中…','');
+  try{
+    const res=await ghPullData(false);
+    ghSetState('✅ 连接成功'+(res&&res.applied?'，已拉取云端数据':''),'ok');
+    updateSyncBtn2(); renderGhBox();
+    if(res&&res.applied){ toast('已同步云端数据'); setTimeout(()=>location.reload(),800); }
+    else { await ghPushData(); toast('已连接，本机数据已上传'); }
+  }catch(e){ localStorage.removeItem('gh_token'); ghSetState('❌ '+e.message,'err'); renderGhBox(); }
+};
+$('#ghPull').onclick=async()=>{ if(!confirm('用云端数据覆盖本机？')) return;
+  try{ await ghPullData(true); toast('已拉取，正在刷新…'); setTimeout(()=>location.reload(),700); }
+  catch(e){ ghSetState('❌ '+e.message,'err'); } };
+$('#ghPush').onclick=async()=>{ await ghPushData(); toast('已上传本机数据'); };
+$('#ghOut').onclick=()=>{ if(!confirm('断开同步？（本机数据保留）')) return;
+  localStorage.removeItem('gh_token'); localStorage.removeItem('syncMeta'); updateSyncBtn2(); renderGhBox(); toast('已断开'); };
+// 启动：自动拉取；页面重新获得焦点也拉一次
+(function(){
+  if(!ghToken()) return;
+  updateSyncBtn2();
+  ghPullData(false).then(res=>{ if(res&&res.applied){ toast('已从云端同步 ☁️'); location.reload(); } })
+    .catch(e=>ghSetState('⚠️ '+e.message,'err'));
+  window.addEventListener('focus',()=>{ if(ghToken()&&!ghBusy) ghPullData(false).then(r=>{ if(r&&r.applied) location.reload(); }).catch(()=>{}); });
+})();
 
 /* ---- 备份文件：导出 / 导入（不依赖网络） ---- */
 function bkSummary(payload){
