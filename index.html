@@ -955,7 +955,7 @@
     <div class="mhead"><h2>项目甘特图</h2>
       <div class="msub">研究项目 / 子任务的进度条与关键里程碑 —— 用 AI 录入项目，自动排进时间轴。</div></div>
     <div class="composer">
-      <textarea id="gInput" placeholder="粘贴项目表格，或用一句话描述新项目，我帮你解析。例如：&#10;6月9日张三申请「数据分析项目」，A级，期望6月30日完成，负责人李四，子任务：需求梳理、数据建模。"></textarea>
+      <textarea id="gInput" placeholder="粘贴项目表格，或用一句话描述新项目，我帮你解析。例如：&#10;6月9日张三申请「达摩盘人群画像代码」，A级，产品上市后，期望6月30日完成，负责人李四，子任务：过往代码整理、达摩盘画像代码。"></textarea>
       <div class="row">
         <button class="btn mic" id="gMic">🎙️ 语音</button>
         <button class="btn primary" id="gParse">AI 录入项目 →</button>
@@ -987,7 +987,7 @@
       <div class="msub">挂上团队的钉钉表格 —— 一键打开、内嵌预览、粘贴数据即可视化 + AI 解读。</div></div>
     <div class="composer">
       <div class="row" style="margin-top:0;flex-wrap:wrap">
-        <input id="tpName" placeholder="表名，如：品类增长组" class="bd-in" style="flex:1;min-width:150px">
+        <input id="tpName" placeholder="表名，如：品类增长组（王五）" class="bd-in" style="flex:1;min-width:150px">
         <input id="tpUrl" placeholder="粘贴钉钉表格 / AI 表格 / 文档链接" class="bd-in" style="flex:2;min-width:200px">
         <button class="btn primary" id="tpAdd">+ 添加</button>
       </div>
@@ -1175,6 +1175,15 @@
     <div id="syncAccount" hidden>
       <div class="drow" id="syncWho" style="margin-bottom:10px"></div>
       <div class="cardfoot" style="flex-wrap:wrap"><button class="btn" id="syncDown">⬇️ 下载云端</button><button class="btn" id="syncUp">⬆️ 上传本机</button><button class="btn danger" id="syncOut">退出登录</button></div>
+    </div>
+    <div style="border-top:1px dashed #e4e7ef;margin-top:14px;padding-top:12px">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px">📦 备份文件（不需要联网）</div>
+      <div class="hint" style="margin-bottom:9px">换电脑、搬到网页版、或定期存档都用它。导出一个文件，在另一台设备导入即可。</div>
+      <div class="cardfoot" style="justify-content:flex-start">
+        <button class="btn primary" id="bkExport">⬇️ 导出备份</button>
+        <button class="btn" id="bkImport">⬆️ 导入备份</button>
+        <input type="file" id="bkFile" accept=".json" hidden>
+      </div>
     </div>
     <div class="cardfoot" style="margin-top:6px"><button class="btn" id="syncClose">关闭</button></div>
   </div>
@@ -3348,7 +3357,7 @@ function tpImportGantt(card){
   const iName=idx(/项目名称/)>-1?idx(/项目名称/):idx(/名称/);
   if(iName<0){ toast('表里没找到「项目名称」列'); return; }
   const iOwner=idx(/项目负责|负责人|^负责/);
-  const who=prompt('只导入负责人包含（留空 = 导入全部）：','');
+  const who=prompt('只导入负责人包含（留空 = 导入全部）：','张三');
   if(who===null) return;
   const cols={pr:idx(/优先级/),applicant:idx(/申请人/),applyDate:idx(/申请日期/),purpose:idx(/项目目的/),
     subs:idx(/具体需求|研究目标/),level:idx(/产品级别/),stage:idx(/项目阶段/),expect:idx(/期望完成/),
@@ -4045,16 +4054,18 @@ function initSync(){
 }
 function renderSyncModal(){
   const inned=!!sbUser;
-  $('#syncForm').hidden=inned; $('#syncAccount').hidden=!inned;
-  $('#syncTitle').textContent=inned?'已登录 · 云同步开启':'登录以多设备同步';
-  $('#syncSub').textContent=inned?'数据会自动在手机/电脑间同步（最后修改优先）。':'输入邮箱获取 6 位验证码登录，免密码。';
+  $('#syncForm').hidden=inned||!sbc; $('#syncAccount').hidden=!inned;
+  $('#syncTitle').textContent=inned?'已登录 · 云同步开启':(sbc?'登录以多设备同步':'数据备份与迁移');
+  $('#syncSub').textContent=inned?'数据会自动在手机/电脑间同步（最后修改优先）。'
+    :(sbc?'输入邮箱获取 6 位验证码登录，免密码。'
+        :'⚠️ 云同步服务当前不可达（国内网络对 supabase.co 有屏蔽）。请用下方备份文件在设备间搬运数据。');
   if(inned){ $('#syncWho').innerHTML='<b>账号：</b>'+escapeHtml(sbUser.email||''); }
   else{ // 重置到第一步
     $('#syncStep2').hidden=true; $('#syncSend').hidden=false; $('#syncVerify').hidden=true; $('#syncResend').hidden=true;
     $('#syncEmail').readOnly=false; $('#syncCode').value='';
   }
 }
-$('#syncBtn').onclick=()=>{ if(!sbc){ toast('同步需联网，请用在线网址打开'); return; } renderSyncModal(); $('#syncModal').classList.add('show'); };
+$('#syncBtn').onclick=()=>{ renderSyncModal(); $('#syncModal').classList.add('show'); };
 $('#syncClose').onclick=()=>$('#syncModal').classList.remove('show');
 $('#syncModal').onclick=e=>{ if(e.target.id==='syncModal') $('#syncModal').classList.remove('show'); };
 async function sendCode(){
@@ -4082,6 +4093,51 @@ $('#syncCode').addEventListener('keydown',e=>{ if(e.key==='Enter') verifyCode();
 $('#syncDown').onclick=()=>{ if(confirm('用云端数据覆盖本机？')){ cloudPull(true); $('#syncModal').classList.remove('show'); } };
 $('#syncUp').onclick=()=>{ cloudPush(); toast('已上传本机数据'); $('#syncModal').classList.remove('show'); };
 $('#syncOut').onclick=async()=>{ await sbc.auth.signOut(); sbUser=null; updateSyncBtn(); renderSyncModal(); toast('已退出登录'); };
+
+/* ---- 备份文件：导出 / 导入（不依赖网络） ---- */
+function bkSummary(payload){
+  const days=Object.keys(payload).filter(k=>k.startsWith('dailyPlanner:')).length;
+  const months=Object.keys(payload).filter(k=>k.startsWith('monthPlan:')).length;
+  const years=Object.keys(payload).filter(k=>k.startsWith('yearPlan:')).length;
+  let projects=0; try{ projects=(JSON.parse(payload['ganttPlan']||'{}').projects||[]).length; }catch(e){}
+  let people=0; try{ people=(JSON.parse(payload['socialCapital']||'[]')).length; }catch(e){}
+  let ques=0; try{ ques=(JSON.parse(payload['questions']||'[]')).length; }catch(e){}
+  const fin=Object.keys(payload).filter(k=>k.startsWith('finTx:')).length;
+  const parts=[];
+  if(days) parts.push(days+' 天日计划'); if(months) parts.push(months+' 个月看板'); if(years) parts.push(years+' 份年度看板');
+  if(projects) parts.push(projects+' 个项目'); if(fin) parts.push(fin+' 个月账目');
+  if(people) parts.push(people+' 位联系人'); if(ques) parts.push(ques+' 个问题');
+  return parts.length?parts.join('、'):'（空数据）';
+}
+$('#bkExport').onclick=()=>{
+  const payload=collectAll();
+  const n=Object.keys(payload).length;
+  if(!n){ toast('本机没有数据可导出'); return; }
+  const blob=new Blob([JSON.stringify({_app:'planner',_ver:1,_at:new Date().toISOString(),data:payload},null,1)],{type:'application/json'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='计划台备份-'+dStr(new Date())+'.json';
+  document.body.appendChild(a); a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
+  toast('已导出：'+bkSummary(payload));
+};
+$('#bkImport').onclick=()=>$('#bkFile').click();
+$('#bkFile').onchange=async e=>{
+  const f=e.target.files[0]; e.target.value='';
+  if(!f) return;
+  let obj;
+  try{ obj=JSON.parse(await f.text()); }catch(err){ toast('文件不是有效的 JSON'); return; }
+  const payload=(obj&&obj.data)?obj.data:obj;
+  if(!payload||typeof payload!=='object'||Array.isArray(payload)){ toast('不是本应用的备份文件'); return; }
+  const keys=Object.keys(payload).filter(k=>!k.startsWith('sb-'));
+  if(!keys.length){ toast('备份文件里没有数据'); return; }
+  const when=obj._at?('（备份于 '+new Date(obj._at).toLocaleString('zh-CN')+'）'):'';
+  const mine=Object.keys(collectAll()).length;
+  if(!confirm('即将导入：'+bkSummary(payload)+'\n'+when+'\n\n本机当前有 '+mine+' 项数据，同名内容会被覆盖。\n继续吗？')) return;
+  applyAll(payload);
+  toast('导入完成，正在刷新…');
+  setTimeout(()=>location.reload(),700);
+};
 
 /* ============== 启动 ============== */
 load(); updateNotifyBtn(); updateAiBadge(); renderAll(); initSync();
