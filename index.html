@@ -1229,7 +1229,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
 <script>
 /* 农历转换库（1900-2100，源自 jjonline/calendar.js，精简纯JS，已校验） */
 const LUNAR={
@@ -4066,6 +4066,7 @@ async function onLoggedIn(){
   renderSyncModal();
 }
 function initSync(){
+  return; // Supabase 域名在国内被墙，已改用 GitHub Gist 同步
   if(typeof window.supabase==='undefined'){ const b=$('#syncBtn'); if(b) b.title='同步需联网（SDK 未加载）'; return; }
   sbc=window.supabase.createClient(SB_URL,SB_KEY);
   sbc.auth.getSession().then(({data})=>{ if(data.session){ sbUser=data.session.user; onLoggedIn(); } updateSyncBtn(); });
