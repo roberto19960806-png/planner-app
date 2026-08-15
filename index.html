@@ -118,6 +118,7 @@
   .card .sub{color:var(--soft);font-size:13px;margin-bottom:14px}
   #syncForm input,#ghBox input{width:100%;padding:9px 10px;border:1px solid #d9d9de;border-radius:8px;font-size:15px;margin-bottom:8px;font-family:inherit}
   #ghBox{border-top:1px dashed #e4e7ef;margin-top:4px;padding-top:12px}
+  [hidden]{display:none !important}
   #ghState.ok{color:#2f7d43}
   #ghState.err{color:#c0392b}
   .pgroup{margin-bottom:14px}
@@ -4077,9 +4078,8 @@ function renderSyncModal(){
   $('#syncSub').textContent='多设备自动同步走 GitHub（国内可达）；也可用备份文件手动搬运。';
   if(typeof renderGhBox==='function') renderGhBox();
   if(inned){ $('#syncWho').innerHTML='<b>账号：</b>'+escapeHtml(sbUser.email||''); }
-  else{ // 重置到第一步
-    $('#syncStep2').hidden=true; $('#syncSend').hidden=false; $('#syncVerify').hidden=true; $('#syncResend').hidden=true;
-    $('#syncEmail').readOnly=false; $('#syncCode').value='';
+  else{ // Supabase 登录表单已停用（域名被墙），整体隐藏
+    $('#syncForm').hidden=true;
   }
 }
 $('#syncBtn').onclick=()=>{ renderSyncModal(); $('#syncModal').classList.add('show'); };
