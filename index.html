@@ -681,6 +681,7 @@
   .yrm-note{font-size:11.5px;color:#8a5cff;margin-top:4px}
   @media(max-width:720px){ .mrd-grid,.yr-grid{grid-template-columns:repeat(2,1fr)} }
   @media(max-width:430px){ .mrd-grid,.yr-grid{grid-template-columns:1fr} }
+ .wk-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0}.wk-text{flex:1;min-width:180px;padding:9px;border:1px solid #ddd;border-radius:8px}.wk-date{padding:8px} #wkGoals .wk-text{width:80%}
 </style>
 </head>
 <body>
@@ -774,6 +775,13 @@
   </div><!-- /viewDay -->
 
   <!-- ============ 视图2：月度看板 ============ -->
+<div id="viewWeek" class="view" hidden>
+<div class="mhead"><h2>周计划与复盘</h2><span id="wkTitle"></span></div>
+<div class="mnav"><button class="btn" id="wkPrev">◀ 上周</button><button class="btn" id="wkToday">本周</button><button class="btn" id="wkNext">下周 ▶</button></div>
+<section class="composer"><h3>三个周目标</h3><div id="wkGoals"></div></section>
+<section class="composer"><h3>周待办</h3><textarea id="wkInput" placeholder="输入待办，一行一项"></textarea><button class="btn primary" id="wkAdd">添加事项</button><div id="wkTodos"></div></section>
+<section class="composer"><h3>周复盘</h3><p id="wkSummary"></p><h4>每日完成情况</h4><div id="wkDaily" class="wk-row"></div><h4>未完成事项</h4><p id="wkUnfinished" style="white-space:pre-wrap"></p>
+<label>本周成果与额外完成<textarea data-review="wins"></textarea></label><label>未完成原因<textarea data-review="reasons"></textarea></label><label>学到什么／时间管理改进<textarea data-review="lessons"></textarea></label><label>下周调整<textarea data-review="next"></textarea></label></section></div>
   <div id="viewMonth" class="view" hidden>
     <div class="mhead"><h2 id="mTitle">本月必须做的事</h2>
       <div class="msub">月度目标管理：祝你拥有平衡的生活 —— 把每个维度的事，排进具体的某一天。</div></div>
@@ -1427,7 +1435,7 @@ function load(){
   }
   if(!data.quote) data.quote = QUOTES[(cur.getDate())%QUOTES.length];
 }
-function save(){ localStorage.setItem(key(cur), JSON.stringify(data)); }
+function save(){ const old=readDay(cur); localStorage.setItem(key(cur), JSON.stringify(data)); weekSyncDay(old,data,dStr(cur)); }
 
 /* ============== 中文时间解析 ============== */
 const CN = {'零':0,'〇':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10};
@@ -1853,7 +1861,7 @@ function fmtMd(s){const p=s.split('-');return (+p[1])+'/'+(+p[2]);}
 // 读/写任意一天的日计划（用于把月看板事项排进当天）
 function readDay(d){ const raw=localStorage.getItem(key(d)); if(raw){try{return JSON.parse(raw);}catch(e){}}
   return {goals:[{id:uid(),text:'',done:false},{id:uid(),text:'',done:false},{id:uid(),text:'',done:false}],todos:[],quote:QUOTES[d.getDate()%QUOTES.length]}; }
-function writeDay(d,obj){ localStorage.setItem(key(d),JSON.stringify(obj));
+function writeDay(d,obj){ const old=readDay(d); localStorage.setItem(key(d),JSON.stringify(obj)); weekSyncDay(old,obj,dStr(d));
   if(key(d)===key(cur)){ data=obj; if(!$('#viewDay').hidden) renderAll(); } }
 function addToDay(it,cat,d){ if(!d)return; const dd=readDay(d);
   const ex=dd.todos.find(t=>t.srcId===it.id);
@@ -3851,10 +3859,55 @@ $('#gSubs').onclick=()=>{ gShowSubs=!gShowSubs; $('#gSubs').textContent=gShowSub
 $$('#gZoomBar .btn').forEach(b=>{ b.classList.toggle('on', b.dataset.z===gZoom);
   b.onclick=()=>{ gZoom=b.dataset.z; $$('#gZoomBar .btn').forEach(x=>x.classList.toggle('on',x.dataset.z===gZoom)); renderGantt(); }; });
 
+/* 周计划：周一为起点，排期以关联 ID 连接日计划。 */
+function weekStart(d){ const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()); x.setDate(x.getDate()-(x.getDay()+6)%7); return x; }
+function weekKey(d){ return 'weekPlan:'+dStr(weekStart(d)); }
+function weekRead(k){ return JSON.parse(localStorage.getItem(k)||'{"goals":[{"text":"","done":false},{"text":"","done":false},{"text":"","done":false}],"todos":[],"review":{}}'); }
+function weekStore(k,w){ localStorage.setItem(k,JSON.stringify(w)); }
+function weekSyncDay(before,after,ds){
+  (after.todos||[]).forEach(t=>{ if(!t.weekKey)return; const w=weekRead(t.weekKey),it=w.todos.find(i=>i.id===t.weekId); if(!it)return;
+    Object.assign(it,{text:t.text,done:!!t.done,date:ds,start:t.start,end:t.end}); weekStore(t.weekKey,w); });
+  (before.todos||[]).forEach(t=>{ if(!t.weekKey||(after.todos||[]).some(i=>i.id===t.id))return; const w=weekRead(t.weekKey),it=w.todos.find(i=>i.id===t.weekId);
+    if(it&&it.date===ds){it.date='';weekStore(t.weekKey,w);} });
+}
+function weekPut(k,it,oldDate){
+  let linked=null;
+  if(oldDate){const d=parseDate(oldDate),dd=readDay(d); linked=dd.todos.find(t=>t.weekKey===k&&t.weekId===it.id); dd.todos=dd.todos.filter(t=>!(t.weekKey===k&&t.weekId===it.id)); writeDay(d,dd);}
+  if(it.date){const d=parseDate(it.date),dd=readDay(d); const ex=dd.todos.find(t=>t.weekKey===k&&t.weekId===it.id);
+    const value={...(ex||linked||{id:uid(),start:null,end:null,auto:false}),text:it.text,done:!!it.done,weekKey:k,weekId:it.id,fromCat:'周计划'};
+    if(ex)Object.assign(ex,value);else dd.todos.push(value);writeDay(d,dd);}
+}
+function renderWeek(){
+  const k=weekKey(cur),w=weekRead(k),start=weekStart(cur),end=new Date(start);end.setDate(end.getDate()+6);
+  $('#wkTitle').textContent=dStr(start)+' — '+dStr(end);
+  $('#wkGoals').innerHTML=w.goals.slice(0,3).map((g,i)=>'<label class="wk-row"><input type="checkbox" data-goal="'+i+'" '+(g.done?'checked':'')+'><input class="wk-text" data-goal-text="'+i+'" placeholder="周目标 '+(i+1)+'" value="'+escapeHtml(g.text)+'"></label>').join('');
+  $$('#wkGoals [data-goal]').forEach(e=>e.onchange=()=>{w.goals[+e.dataset.goal].done=e.checked;weekStore(k,w);renderWeek();});
+  $$('#wkGoals [data-goal-text]').forEach(e=>e.onchange=()=>{w.goals[+e.dataset.goalText].text=e.value.trim();weekStore(k,w);renderWeek();});
+  $('#wkTodos').innerHTML=w.todos.map(t=>'<div class="wk-row" data-id="'+t.id+'"><input type="checkbox" class="wk-check" '+(t.done?'checked':'')+' aria-label="完成"><input class="wk-text" value="'+escapeHtml(t.text)+'" aria-label="事项"><input type="date" class="wk-date" value="'+(t.date||'')+'" aria-label="安排日期"><button class="btn wk-open" '+(!t.date?'disabled':'')+'>查看当天</button><button class="btn wk-delete">删除</button></div>').join('')||'<p class="hint">添加事项后选择日期，即可同时出现在当天清单。清空日期仅取消日计划排期。</p>';
+  $$('#wkTodos .wk-row').forEach(row=>{const it=w.todos.find(t=>t.id===row.dataset.id);
+    const commit=old=>{weekPut(k,it,old);weekStore(k,w);renderWeek();scheduleReminders();};
+    row.querySelector('.wk-check').onchange=e=>{it.done=e.target.checked;commit(it.date);};
+    row.querySelector('.wk-text').onchange=e=>{it.text=e.target.value.trim();commit(it.date);};
+    row.querySelector('.wk-date').onchange=e=>{const old=it.date;it.date=e.target.value;commit(old);};
+    row.querySelector('.wk-open').onclick=()=>{cur=parseDate(it.date);load();showView('Day');};
+    row.querySelector('.wk-delete').onclick=()=>{const old=it.date;it.date='';weekPut(k,it,old);w.todos=w.todos.filter(t=>t.id!==it.id);weekStore(k,w);renderWeek();};
+  });
+  const goals=w.goals.filter(g=>g.text.trim()),done=w.todos.filter(t=>t.done).length;
+  $('#wkSummary').textContent='周目标 '+goals.filter(g=>g.done).length+'/'+goals.length+' · 周待办 '+done+'/'+w.todos.length+' 已完成';
+  $('#wkUnfinished').textContent=w.todos.filter(t=>!t.done).map(t=>'□ '+t.text).join('\n')||'没有未完成的周事项';
+  let daily='';for(let n=0;n<7;n++){const d=new Date(start);d.setDate(d.getDate()+n);const dd=readDay(d),ts=dd.todos||[];daily+='<button class="btn" data-day="'+dStr(d)+'">'+fmtMd(dStr(d))+' · '+ts.filter(t=>t.done).length+'/'+ts.length+'</button>';}
+  $('#wkDaily').innerHTML=daily;$$('#wkDaily button').forEach(e=>e.onclick=()=>{cur=parseDate(e.dataset.day);load();showView('Day');});
+  $$('#viewWeek [data-review]').forEach(e=>{e.value=(w.review||{})[e.dataset.review]||'';e.onchange=()=>{(w.review||(w.review={}))[e.dataset.review]=e.value;weekStore(k,w);};});
+}
+$('#wkAdd').onclick=()=>{const text=$('#wkInput').value.trim();if(!text)return;const k=weekKey(cur),w=weekRead(k);text.split('\n').map(s=>s.trim()).filter(Boolean).forEach(text=>w.todos.push({id:uid(),text,done:false,date:''}));weekStore(k,w);$('#wkInput').value='';renderWeek();};
+$('#wkPrev').onclick=()=>{cur.setDate(cur.getDate()-7);load();renderWeek();};
+$('#wkNext').onclick=()=>{cur.setDate(cur.getDate()+7);load();renderWeek();};
+$('#wkToday').onclick=()=>{cur=new Date();load();renderWeek();};
+
 /* 视图切换：两级导航（分组 → 子视图） */
 const NAV_GROUPS=[
   {g:'plan',label:'📅 计划',leaves:[
-    {v:'Day',label:'📅 日计划'},{v:'Cal',label:'🗓 日历'},{v:'Month',label:'🎯 月度看板'},
+    {v:'Day',label:'📅 日计划'},{v:'Cal',label:'🗓 日历'},{v:'Week',label:'🗓 周计划'},{v:'Month',label:'🎯 月度看板'},
     {v:'Year',label:'📊 年度看板'},{v:'Routine',label:'🕐 作息表'}]},
   {g:'work',label:'💼 项目',leaves:[
     {v:'Gantt',label:'📈 项目甘特'},{v:'Team',label:'👥 团队计划'}]},
@@ -3879,6 +3932,7 @@ function showView(v){
   renderSubNav();
   $$('#navSub .tab').forEach(t=>t.classList.toggle('active', t.dataset.v===v));
   if(v==='Month'){ loadMonth(); renderMonth(); }
+  else if(v==='Week'){ renderWeek(); }
   else if(v==='Cal'){ renderCal(); }
   else if(v==='Year'){ loadYear(yCurYear); renderYear(); }
   else if(v==='Gantt'){ loadGantt(); renderGantt(); }
@@ -3972,6 +4026,8 @@ function renderPomoCtrl(){
   } else {
     html='<button data-a="toggle" title="暂停/继续">'+(pomo.running?'⏸':'▶')+'</button><button data-a="skip" title="跳过本阶段">⏭</button><button data-a="pop" title="弹出/收回小窗">📌</button>';
   }
+  html=html.replace(/title="弹出\/收回小窗">📌/g,'title="'+(pipWin?'收回网页':'桌面置顶（画中画）')+'">'+(pipWin?'📌已置顶':'📌置顶'));
+  if(c.dataset.controls===html)return; c.dataset.controls=html;
   c.innerHTML=html;
   c.querySelectorAll('button').forEach(b=>{ b.onclick=()=>pomoAction(b.dataset.a); });
 }
@@ -3990,15 +4046,17 @@ async function popPomo(){
   if(!('documentPictureInPicture'in window)){ toast('此浏览器不支持弹出小窗，请用 Chrome/Edge；当前为页面内浮窗，可拖动'); return; }
   try{
     const z=POMO_SIZES[pomoSize];
-    pipWin=await documentPictureInPicture.requestWindow({width:z.w,height:z.h});
+    pipWin=await documentPictureInPicture.requestWindow({width:z.w,height:z.h,disallowReturnToOpener:true});
     document.querySelectorAll('style').forEach(s=>pipWin.document.head.appendChild(s.cloneNode(true)));
     const b=pipWin.document.body; b.style.margin='0'; b.style.display='flex'; b.style.alignItems='center'; b.style.justifyContent='center';
-    pEl.pomo.style.position='static'; b.appendChild(pEl.pomo);
-    pipWin.addEventListener('pagehide',()=>{ pEl.pomo.style.position='fixed'; document.body.appendChild(pEl.pomo); pipWin=null; });
+    pipWin.document.title='番茄钟 · 桌面置顶';
+    pEl.pomo.style.position='static'; b.appendChild(pEl.pomo); renderPomoCtrl();
+    toast('已打开桌面画中画置顶窗口');
+    pipWin.addEventListener('pagehide',()=>{ pEl.pomo.style.position='fixed'; document.body.appendChild(pEl.pomo); pipWin=null; if(pomo)renderPomoCtrl(); });
   }catch(e){ toast('弹窗失败：'+e.message); pipWin=null; }
 }
 pEl.pomoClose.onclick=stopPomo;
-$('#pomoStart').onclick=()=>{ if(pomo){ pEl.pomo.hidden=false; toast('番茄钟进行中'); } else startPomo(null); };
+$('#pomoStart').onclick=()=>{ if(pomo){ pEl.pomo.hidden=false; if(pipWin&&!pipWin.closed)pipWin.focus(); toast(pipWin?'桌面置顶中':'点击番茄钟的「📌置顶」弹出桌面小窗'); } else startPomo(null); };
 (function(){ let dx,dy,drag=false;
   pEl.pomoDrag.addEventListener('mousedown',e=>{ if(pipWin)return; drag=true; const r=pEl.pomo.getBoundingClientRect(); dx=e.clientX-r.left; dy=e.clientY-r.top; e.preventDefault(); });
   document.addEventListener('mousemove',e=>{ if(!drag)return; pEl.pomo.style.left=(e.clientX-dx)+'px'; pEl.pomo.style.top=(e.clientY-dy)+'px'; pEl.pomo.style.right='auto'; pEl.pomo.style.bottom='auto'; });
