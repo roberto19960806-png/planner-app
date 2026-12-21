@@ -4082,12 +4082,17 @@ function renderReview(){
 const SB_URL='https://ggdmcmgorboopjevqqvm.supabase.co';
 const SB_KEY='sb_publishable_iKwNzwVNoCA7KcweBiTaeQ_uxNdv0bg';
 let sbc=null, sbUser=null, pushTimer=null, applyingRemote=false;
-// 监听本地数据写入，触发自动上传
+// Credentials and sync metadata must stay on this device.
+function isPlannerDataKey(k){
+  return typeof k==='string' && k.length>0 && !k.startsWith('sb-') &&
+    !['syncMeta','__proto__','prototype','constructor'].includes(k) &&
+    !/(?:^|[_-])(?:token|key|secret|password)(?:$|[_-])/i.test(k);
+}
 (function(){ const _set=Storage.prototype.setItem; Storage.prototype.setItem=function(k,v){ _set.call(this,k,v);
-  try{ if(this===window.localStorage && window.__onLocalSet && !String(k).startsWith('sb-') && k!=='syncMeta') window.__onLocalSet(k); }catch(e){} }; })();
+  try{ if(this===window.localStorage && window.__onLocalSet && isPlannerDataKey(String(k))) window.__onLocalSet(k); }catch(e){} }; })();
 function hasLocalData(){ for(let i=0;i<localStorage.length;i++){ if(String(localStorage.key(i)).startsWith('dailyPlanner:')) return true; } return false; }
-function collectAll(){ const o={}; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(String(k).startsWith('sb-')||k==='syncMeta') continue; o[k]=localStorage.getItem(k); } return o; }
-function applyAll(p){ applyingRemote=true; try{ Object.keys(p||{}).forEach(k=>localStorage.setItem(k,p[k])); }finally{ applyingRemote=false; } }
+function collectAll(){ const o=Object.create(null); for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(isPlannerDataKey(k)) o[k]=localStorage.getItem(k); } return o; }
+function applyAll(p){ applyingRemote=true; try{ Object.keys(p||{}).filter(isPlannerDataKey).forEach(k=>{if(typeof p[k]==='string')localStorage.setItem(k,p[k]);}); }finally{ applyingRemote=false; } }
 function updateSyncBtn(txt){ const b=$('#syncBtn'); if(b) b.textContent= sbUser?(txt||'☁️ 已同步'):'☁️ 同步'; }
 function reloadView(){
   if(!$('#viewDay').hidden){ load(); renderAll(); }
@@ -4284,7 +4289,7 @@ $('#bkFile').onchange=async e=>{
   try{ obj=JSON.parse(await f.text()); }catch(err){ toast('文件不是有效的 JSON'); return; }
   const payload=(obj&&obj.data)?obj.data:obj;
   if(!payload||typeof payload!=='object'||Array.isArray(payload)){ toast('不是本应用的备份文件'); return; }
-  const keys=Object.keys(payload).filter(k=>!k.startsWith('sb-'));
+  const keys=Object.keys(payload).filter(k=>isPlannerDataKey(k)&&typeof payload[k]==='string');
   if(!keys.length){ toast('备份文件里没有数据'); return; }
   const when=obj._at?('（备份于 '+new Date(obj._at).toLocaleString('zh-CN')+'）'):'';
   const mine=Object.keys(collectAll()).length;
