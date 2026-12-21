@@ -1185,13 +1185,14 @@
       </div>
     </div>
     <div id="ghBox">
-      <div style="font-size:13px;font-weight:700;margin-bottom:4px">☁️ 多设备自动同步（GitHub）</div>
-      <div class="hint" style="margin-bottom:9px">在每台设备粘贴一次令牌，之后改动自动上传、打开自动下载。</div>
-      <input id="ghToken" type="password" placeholder="粘贴 GitHub 令牌（ghp_ 开头）" autocomplete="off">
+      <div style="font-size:13px;font-weight:700;margin-bottom:4px">☁️ 日计划和周计划同步（含复盘）</div>
+      <div class="hint" style="margin-bottom:9px">每台设备使用精细化令牌，仅选择 planner-data 仓库，Contents 设为读写。主设备先上传，Dot 等新设备再拉取。其他模块和密钥留在本机，令牌仅用于向 GitHub 验证身份。</div>
+      <input id="ghToken" type="password" placeholder="粘贴精细化令牌（github_pat_ 开头）" autocomplete="off">
       <div class="cardfoot" style="justify-content:flex-start;flex-wrap:wrap">
         <button class="btn primary" id="ghSave">连接</button>
-        <a class="btn" id="ghGet" href="https://github.com/settings/tokens/new?scopes=gist&description=%E8%AE%A1%E5%88%92%E5%8F%B0%E5%90%8C%E6%AD%A5" target="_blank" style="text-decoration:none">🔑 去创建令牌</a>
+        <a class="btn" id="ghGet" href="https://github.com/settings/personal-access-tokens/new" target="_blank" style="text-decoration:none">🔑 去创建令牌</a>
       </div>
+      <button class="btn" id="ghBackup" hidden>下载上次拉取前的本机副本</button>
       <div id="ghState" class="hint" style="margin-top:8px"></div>
       <div class="cardfoot" id="ghOps" style="justify-content:flex-start" hidden>
         <button class="btn" id="ghPull">⬇️ 拉取云端</button>
@@ -1823,7 +1824,7 @@ function go(days){ cur=new Date(cur.getTime()); cur.setDate(cur.getDate()+days);
 $('#prevDay').onclick=()=>go(-1);
 $('#nextDay').onclick=()=>go(1);
 $('#todayBtn').onclick=()=>{ cur=new Date(); load(); renderAll(); };
-$('#clearBtn').onclick=()=>{ if(confirm('清空今天的目标和待办？')){ localStorage.removeItem(key(cur)); load(); renderAll(); toast('已清空'); } };
+$('#clearBtn').onclick=()=>{ if(confirm('清空今天的目标和待办？')){ localStorage.removeItem(key(cur)); ghSchedulePush(); load(); renderAll(); toast('已清空'); } };
 
 /* ============== 每日金句：可编辑 + 换一句 ============== */
 $('#quote').onblur=()=>{ const v=$('#quote').textContent.trim(); if(v){ data.quote=v; save(); } else { $('#quote').textContent=data.quote; } };
@@ -4085,7 +4086,7 @@ let sbc=null, sbUser=null, pushTimer=null, applyingRemote=false;
 // Credentials and sync metadata must stay on this device.
 function isPlannerDataKey(k){
   return typeof k==='string' && k.length>0 && !k.startsWith('sb-') &&
-    !['syncMeta','__proto__','prototype','constructor'].includes(k) &&
+    !['syncMeta','planner_sha','planner_dirty','planner_rollback','__proto__','prototype','constructor'].includes(k) &&
     !/(?:^|[_-])(?:token|key|secret|password)(?:$|[_-])/i.test(k);
 }
 (function(){ const _set=Storage.prototype.setItem; Storage.prototype.setItem=function(k,v){ _set.call(this,k,v);
@@ -4109,7 +4110,7 @@ async function cloudPush(){ if(!sbc||!sbUser)return;
   else { localStorage.setItem('syncMeta',updated_at); updateSyncBtn('☁️ 已同步'); }
 }
 function schedulePush(){ if(!sbc||!sbUser||applyingRemote)return; clearTimeout(pushTimer); updateSyncBtn('☁️ 保存中…'); pushTimer=setTimeout(cloudPush,1500); }
-window.__onLocalSet=()=>{ schedulePush(); if(typeof ghSchedulePush==='function') ghSchedulePush(); };
+window.__onLocalSet=k=>{ if(!cloudKey(k))return; schedulePush(); if(typeof ghSchedulePush==='function') ghSchedulePush(); };
 async function cloudPull(force){ if(!sbc||!sbUser)return;
   const {data,error}=await sbc.from('planner_data').select('payload,updated_at').eq('user_id',sbUser.id).maybeSingle();
   if(error){ toast('下载失败：'+error.message); return; }
@@ -4139,7 +4140,7 @@ function renderSyncModal(){
   const inned=!!sbUser;
   $('#syncForm').hidden=inned||!sbc; $('#syncAccount').hidden=!inned;
   $('#syncTitle').textContent='同步与备份';
-  $('#syncSub').textContent='多设备自动同步走 GitHub（国内可达）；也可用备份文件手动搬运。';
+  $('#syncSub').textContent='仅同步到 GitHub 私有仓库。首次连接需选择同步方向，替换前请先导出备份。';
   if(typeof renderGhBox==='function') renderGhBox();
   if(inned){ $('#syncWho').innerHTML='<b>账号：</b>'+escapeHtml(sbUser.email||''); }
   else{ // Supabase 登录表单已停用（域名被墙），整体隐藏
@@ -4175,84 +4176,130 @@ $('#syncDown').onclick=()=>{ if(confirm('用云端数据覆盖本机？')){ clou
 $('#syncUp').onclick=()=>{ cloudPush(); toast('已上传本机数据'); $('#syncModal').classList.remove('show'); };
 $('#syncOut').onclick=async()=>{ await sbc.auth.signOut(); sbUser=null; updateSyncBtn(); renderSyncModal(); toast('已退出登录'); };
 
-/* ============== GitHub Gist 同步（国内可达，替代被墙的 Supabase） ============== */
-const GH_GIST_ID='d90b0f4f75cb70a79a4d59f8dfa605e8';
-const GH_FILE='planner-data.json';
-let ghPushTimer=null, ghBusy=false;
-function ghToken(){ return localStorage.getItem('gh_token')||''; }
-function ghHeaders(){ return {'Authorization':'Bearer '+ghToken(),'Accept':'application/vnd.github+json','Content-Type':'application/json'}; }
-function ghSetState(msg,cls){ const el=$('#ghState'); if(el){ el.textContent=msg; el.className='hint '+(cls||''); } }
-function updateSyncBtn2(){ const b=$('#syncBtn'); if(b) b.textContent = ghToken()?'☁️ 已同步':'☁️ 同步'; }
-async function ghPullData(force){
-  if(!ghToken()) return;
-  const r=await fetch('https://api.github.com/gists/'+GH_GIST_ID,{headers:ghHeaders()});
-  if(!r.ok) throw new Error(r.status===401?'令牌无效或已过期':(r.status===404?'找不到 gist（令牌可能不是同一账号）':'HTTP '+r.status));
-  const j=await r.json();
-  const f=(j.files||{})[GH_FILE];
-  if(!f) throw new Error('gist 里没有数据文件');
-  let txt=f.content;
-  if(f.truncated && f.raw_url) txt=await (await fetch(f.raw_url)).text();
-  let obj; try{ obj=JSON.parse(txt); }catch(e){ throw new Error('云端数据损坏'); }
-  const remoteAt=obj._at||'', localAt=localStorage.getItem('syncMeta')||'';
-  if(!obj.data || !Object.keys(obj.data).length){ if(!force) return {skipped:'云端为空'}; }
-  if(force || !localAt || remoteAt>localAt){
-    applyAll(obj.data||{}); localStorage.setItem('syncMeta',remoteAt||new Date().toISOString());
-    return {applied:true,at:remoteAt};
-  }
-  return {skipped:'本机较新'};
+/* GitHub 私有仓库同步 */
+const repoApi='https://api.github.com/repos/roberto19960806-png/planner-data';
+const dataPath='/contents/planner.json';
+const cloudKey=k=>/^(dailyPlanner|weekPlan):\d{4}-\d{2}-\d{2}$/.test(k);
+function planSummary(o){
+  const count=prefix=>Object.keys(o).filter(k=>k.startsWith(prefix)).length;
+  return count('dailyPlanner:')+' 天日计划、'+count('weekPlan:')+' 周周计划';
 }
-async function ghPushData(){
-  if(!ghToken()||ghBusy) return;
-  ghBusy=true;
-  const at=new Date().toISOString();
-  try{
-    const body={files:{}}; body.files[GH_FILE]={content:JSON.stringify({_app:'planner',_ver:1,_at:at,data:collectAll()})};
-    const r=await fetch('https://api.github.com/gists/'+GH_GIST_ID,{method:'PATCH',headers:ghHeaders(),body:JSON.stringify(body)});
-    if(!r.ok) throw new Error('HTTP '+r.status);
-    localStorage.setItem('syncMeta',at);
-    ghSetState('✅ 已同步 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),'ok');
-    updateSyncBtn2();
-  }catch(e){ ghSetState('⚠️ 上传失败：'+e.message,'err'); }
-  finally{ ghBusy=false; }
+function snapshot(){return Object.fromEntries(Object.entries(collectAll()).filter(([k])=>cloudKey(k)));}
+const token=()=>localStorage.getItem('planner_token');
+const version=()=>localStorage.getItem('planner_sha');
+const dirty=()=>localStorage.getItem('planner_dirty');
+let busy=false, timer, edits=0;
+function plannerStatus(label,text){
+  $('#syncBtn').textContent=label;
+  $('#ghState').textContent=text;
 }
-function ghSchedulePush(){ if(!ghToken()||applyingRemote) return; clearTimeout(ghPushTimer);
-  ghSetState('保存中…',''); ghPushTimer=setTimeout(ghPushData,1500); }
 function renderGhBox(){
-  const has=!!ghToken();
-  $('#ghToken').style.display=has?'none':'';
-  $('#ghSave').style.display=has?'none':'';
-  $('#ghGet').style.display=has?'none':'';
-  $('#ghOps').hidden=!has;
-  if(has && !$('#ghState').textContent) ghSetState('已连接，改动会自动上传','ok');
-  if(!has) ghSetState('','');
+  const active=!!token();
+  for(const id of ['#ghSave','#ghToken','#ghGet']) $(id).style.display=active?'none':'';
+  $('#ghOps').hidden=!active;
+  if(!active && !$('#ghState').textContent && localStorage.getItem('gh_token'))
+    plannerStatus('⚠️ 请重新连接','旧 Gist 同步已停用，本机记录已保留。');
 }
-$('#ghSave').onclick=async()=>{
-  const t=$('#ghToken').value.trim();
-  if(!t){ toast('先粘贴令牌'); return; }
-  localStorage.setItem('gh_token',t);
-  ghSetState('连接中…','');
+async function request(t,path='',body){
+  const r=await fetch(repoApi+path,{cache:'no-store',redirect:'error',
+    headers:{Authorization:'Bearer '+t,Accept:'application/vnd.github+json','Content-Type':'application/json'},
+    ...(body?{method:'PUT',body:JSON.stringify(body)}:{})});
+  if(!r.ok)throw Error(({401:'令牌失效，请断开后重新连接',403:'权限不足或请求受限，请检查 Contents 读写权限',404:'找不到私有仓库或文件，请检查授权',409:'云端版本已变化，请先导出本机备份再核对',422:'版本冲突或文件无效，请核对云端'})[r.status]||'HTTP '+r.status);
+  return r.json();
+}
+async function sync(mode,t=token()){
+  if(!t||busy)return;
+  busy=true;
+  const start=edits, initial=JSON.stringify(snapshot());
   try{
-    const res=await ghPullData(false);
-    ghSetState('✅ 连接成功'+(res&&res.applied?'，已拉取云端数据':''),'ok');
-    updateSyncBtn2(); renderGhBox();
-    if(res&&res.applied){ toast('已同步云端数据'); setTimeout(()=>location.reload(),800); }
-    else { await ghPushData(); toast('已连接，本机数据已上传'); }
-  }catch(e){ localStorage.removeItem('gh_token'); ghSetState('❌ '+e.message,'err'); renderGhBox(); }
+    plannerStatus('☁️ 核对中','核对仓库和数据版本…');
+    const repo=await request(t);
+    if(repo.private!==true||repo.full_name!=='roberto19960806-png/planner-data')throw Error('仅允许使用指定私有仓库');
+    const f=await request(t,dataPath);
+    if(!f.sha||!f.content)throw Error('云端文件为空或超过 1 MB，请先导出本机备份');
+    const obj=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content),c=>c.charCodeAt(0))));
+    if(obj._app!=='planner'||!obj.data||Array.isArray(obj.data)||typeof obj.data!=='object'||
+       Object.entries(obj.data).some(([k,v])=>!cloudKey(k)||typeof v!=='string'))throw Error('云端格式异常，已停止同步');
+    for(const v of Object.values(obj.data)){
+      const plan=JSON.parse(v);
+      if(!Array.isArray(plan?.todos)||!Array.isArray(plan.goals))throw Error('计划格式错误，暂停拉取');
+    }
+    if(mode==='connect'){
+      localStorage.setItem('planner_token',t);
+      localStorage.removeItem('planner_sha');
+      $('#ghToken').value='';
+      renderGhBox();
+    }
+    if(t!==token()||edits!==start||initial!==JSON.stringify(snapshot()))throw Error('本机有新改动，稍后重试');
+    const local=snapshot(),remote=obj.data;
+    const info='本机：'+planSummary(local)+'\n云端：'+planSummary(remote);
+    if(mode==='push'||mode==='auto'&&dirty()){
+      if(!Object.keys(local).length)throw Error('本机为空，不能覆盖云端');
+      if(mode==='auto'&&version()!==f.sha)throw Error('两端均有改动，请先导出备份并选择同步方向');
+      if(mode==='push'&&!confirm(info+'\n用本机完整替换私有仓库中的记录？仅含日计划和周计划（包括复盘），同步后改动会自动上传。'))throw Error('已取消上传');
+      const bytes=new TextEncoder().encode(JSON.stringify({_app:'planner',_at:new Date().toISOString(),data:local}));
+      if(bytes.length>1000000)throw Error('数据超过 1 MB，请导出备份');
+      let binary='';
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      const result=await request(t,dataPath,{message:'Sync planner',sha:f.sha,content:btoa(binary)});
+      if(t!==token())return;
+      localStorage.setItem('planner_sha',result.content.sha);
+      if(edits!==start||initial!==JSON.stringify(snapshot())){ghSchedulePush();return;}
+      localStorage.removeItem('planner_dirty');
+    }else if(mode==='pull'||version()!==f.sha){
+      if(mode!=='pull'&&(!version()||dirty())){
+        plannerStatus('☁️ 待选择',info+'。首次连接请选择上传本机或拉取云端。');return;
+      }
+      if(!Object.keys(remote).length)throw Error('云端为空，请从有数据的设备上传');
+      if(mode==='auto'&&document.activeElement?.matches('input,textarea,[contenteditable]'))throw Error('云端有更新，请结束编辑后刷新');
+      if(mode==='pull'&&!confirm(info+'\n用云端记录替换本机日计划和周计划？请先导出本机备份。之后改动会自动上传。'))throw Error('已取消拉取');
+      if(Object.keys(local).length && initial!==JSON.stringify(remote)){
+        try{localStorage.setItem('planner_rollback',initial);}
+        catch{throw Error('无法保存本机副本，已停止拉取');}
+      }
+      applyAll(remote);
+      for(const k of Object.keys(local))if(!(k in remote))localStorage.removeItem(k);
+      localStorage.setItem('planner_sha',f.sha);
+      localStorage.removeItem('planner_dirty');
+      location.reload();return;
+    }
+    plannerStatus('☁️ 已同步','已核对私有仓库版本 · '+new Date().toLocaleTimeString());
+  }catch(e){plannerStatus('⚠️ 未同步',e.message);}
+  finally{busy=false;}
+}
+function ghSchedulePush(){
+  if(applyingRemote)return;
+  edits++;
+  if(!token())return;
+  localStorage.setItem('planner_dirty','1');
+  clearTimeout(timer);
+  if(!version()){plannerStatus('☁️ 待选择','请选择上传本机或拉取云端');return;}
+  plannerStatus('☁️ 待上传','本机有待同步的改动');
+  timer=setTimeout(function push(){if(busy)timer=setTimeout(push,500);else sync('auto');},1500);
+}
+$('#ghSave').onclick=()=>{
+  const t=$('#ghToken').value.trim();
+  if(!t.startsWith('github_pat_'))return toast('请使用仅授权 planner-data 的精细化令牌');
+  sync('connect',t);
 };
-$('#ghPull').onclick=async()=>{ if(!confirm('用云端数据覆盖本机？')) return;
-  try{ await ghPullData(true); toast('已拉取，正在刷新…'); setTimeout(()=>location.reload(),700); }
-  catch(e){ ghSetState('❌ '+e.message,'err'); } };
-$('#ghPush').onclick=async()=>{ await ghPushData(); toast('已上传本机数据'); };
-$('#ghOut').onclick=()=>{ if(!confirm('断开同步？（本机数据保留）')) return;
-  localStorage.removeItem('gh_token'); localStorage.removeItem('syncMeta'); updateSyncBtn2(); renderGhBox(); toast('已断开'); };
-// 启动：自动拉取；页面重新获得焦点也拉一次
-(function(){
-  if(!ghToken()) return;
-  updateSyncBtn2();
-  ghPullData(false).then(res=>{ if(res&&res.applied){ toast('已从云端同步 ☁️'); location.reload(); } })
-    .catch(e=>ghSetState('⚠️ '+e.message,'err'));
-  window.addEventListener('focus',()=>{ if(ghToken()&&!ghBusy) ghPullData(false).then(r=>{ if(r&&r.applied) location.reload(); }).catch(()=>{}); });
-})();
+$('#ghBackup').hidden=!localStorage.getItem('planner_rollback');
+$('#ghBackup').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([localStorage.getItem('planner_rollback')],{type:'application/json'}));
+  a.download='拉取前日周计划.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
+$('#ghPush').onclick=()=>sync('push');
+$('#ghPull').onclick=()=>sync('pull');
+$('#ghOut').onclick=()=>{
+  if(busy)return toast('同步进行中，请稍候');
+  clearTimeout(timer);
+  for(const k of ['planner_token','planner_sha','planner_dirty','gh_token'])localStorage.removeItem(k);
+  plannerStatus('☁️ 同步','已断开，记录保留在本机');renderGhBox();
+};
+renderGhBox();
+if(token())sync(version()?'auto':'check');
+window.addEventListener('focus',()=>{if(token()&&version())sync('auto');});
+
 
 /* ---- 备份文件：导出 / 导入（不依赖网络） ---- */
 function bkSummary(payload){
@@ -4295,6 +4342,7 @@ $('#bkFile').onchange=async e=>{
   const mine=Object.keys(collectAll()).length;
   if(!confirm('即将导入：'+bkSummary(payload)+'\n'+when+'\n\n本机当前有 '+mine+' 项数据，同名内容会被覆盖。\n继续吗？')) return;
   applyAll(payload);
+  ghSchedulePush();
   toast('导入完成，正在刷新…');
   setTimeout(()=>location.reload(),700);
 };
